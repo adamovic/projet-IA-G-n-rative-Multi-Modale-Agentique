@@ -31,6 +31,7 @@ ENV/
 *.local
 
 # Data storage (keep directory structure, ignore generated contents)
+data/uploads/
 data/extracted_text/*
 !data/extracted_text/.gitkeep
 data/extracted_images/*

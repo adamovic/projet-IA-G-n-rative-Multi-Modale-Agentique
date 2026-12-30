@@ -43,13 +43,11 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = Field(default="http://localhost:11434", env="OLLAMA_BASE_URL")
     OLLAMA_MODEL: str = Field(default="qwen2.5:1.5b", env="OLLAMA_MODEL")
     OLLAMA_TEMPERATURE: float = Field(default=0.1, env="OLLAMA_TEMPERATURE")
-    OLLAMA_TIMEOUT: int = Field(default=120, env="OLLAMA_TIMEOUT")
+    OLLAMA_TIMEOUT: int = Field(default=300, env="OLLAMA_TIMEOUT")
 
-    # Embedding Models (CPU-friendly for Intel i5)
-    TEXT_EMBEDDING_MODEL: str = Field(
-        default="sentence-transformers/all-MiniLM-L6-v2", env="TEXT_EMBEDDING_MODEL"
-    )
-    TEXT_EMBEDDING_DIM: int = Field(default=384, env="TEXT_EMBEDDING_DIM")
+    # Text embeddings (open source model served by Ollama)
+    TEXT_EMBEDDING_MODEL: str = Field(default="nomic-embed-text", env="TEXT_EMBEDDING_MODEL")
+    TEXT_EMBEDDING_DIM: int = Field(default=768, env="TEXT_EMBEDDING_DIM")
 
     CLIP_MODEL_NAME: str = Field(default="ViT-B-32", env="CLIP_MODEL_NAME")
     CLIP_PRETRAINED: str = Field(default="openai", env="CLIP_PRETRAINED")
@@ -57,9 +55,12 @@ class Settings(BaseSettings):
 
     # Hardware & Performance
     DEVICE: str = Field(default="cpu", env="DEVICE")
-    CHUNK_SIZE: int = Field(default=500, env="CHUNK_SIZE")
-    CHUNK_OVERLAP: int = Field(default=100, env="CHUNK_OVERLAP")
-    TOP_K_RETRIEVAL: int = Field(default=5, env="TOP_K_RETRIEVAL")
+    CHUNK_SIZE: int = Field(default=300, env="CHUNK_SIZE")
+    CHUNK_OVERLAP: int = Field(default=50, env="CHUNK_OVERLAP")
+    TOP_K_RETRIEVAL: int = Field(default=4, env="TOP_K_RETRIEVAL")
+
+    # Similarité minimale du meilleur extrait ; en dessous, la question est jugée hors document.
+    MIN_SIMILARITY: float = Field(default=0.60, env="MIN_SIMILARITY")
 
     # Paths
     DATA_DIR: Path = BASE_DIR / "data"

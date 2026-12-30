@@ -108,7 +108,7 @@ def check_postgres_pgvector():
             # Try to initialize schema
             init_success = init_database()
             if init_success:
-                print("  [OK] Schéma MaintiDoc (documents, text_chunks, image_metadata, table_chunks) validé.")
+                print("  [OK] Schéma MaintiDoc (documents) validé.")
                 return True
             else:
                 print("  [ERREUR] Échec de l'initialisation du schéma SQL.")
