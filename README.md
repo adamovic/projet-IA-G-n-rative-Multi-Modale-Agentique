@@ -25,15 +25,73 @@ flowchart LR
     PG --> Q2[Réponse de Qwen avec pages]
 ```
 
-## Compte rendu d’exécution
+## Compte rendu de l'étape 1
 
-**Adam ELMERABET · Groupe G4 · IA Générative Multi Modale**
+**Adam ELMERABET · Groupe G4 · IA Générative Multi Modale · EMSI**
 
-[Ouvrir le compte rendu d’exécution (PDF)](./Compte-rendu-execution-MaintiDoc.pdf)
+Essais réalisés le 30 décembre 2026 sous Windows 11, avec Python 3.11, sur processeur (16 Go de RAM, sans GPU). Les réponses citées ont été générées par Qwen 2.5 1.5B.
 
-Le PDF présente les scénarios Streamlit, les tests automatisés et deux réponses réellement générées par Qwen. Il compare ces réponses à l’équation de la page 4 du document d’exemple.
+### Déroulement d'une question
 
-Ce compte rendu décrit la version précédente (recherche par mots-clés dans le texte).
+1. L'application compare la question au document et la refuse si rien ne s'en approche.
+2. L'agent choisit un outil (texte, tableaux ou images) et reformule la question si elle dépend de la précédente.
+3. La recherche se fait dans PGVector, avec la question d'origine et sa traduction en anglais.
+4. Qwen rédige la réponse à partir des extraits trouvés.
+5. L'interface affiche la réponse, les pages et les extraits. Elle signale les pages ou les nombres absents de ces extraits.
+
+### Extraction et indexation
+
+| Document | Pages | Passages | Tableaux | Images |
+|---|---|---|---|---|
+| Attention is all you need | 11 | 32 | 3 (p. 6, 8, 9) | 3 (p. 3, 4, 4) |
+
+La première indexation a pris environ deux minutes. Le document n'est pas indexé une seconde fois.
+
+### Captures
+
+**Capture 1. Question hors document refusée, puis réponse tirée du tableau 2, page 8.**
+
+![Question hors document refusée et réponse sur le score BLEU](docs/captures/01-questions-reponses.jpg)
+
+**Capture 2. Recherche d'image : l'agent retrouve la figure 2 (droite), page 4.**
+
+![Schéma de l'attention multi-têtes affiché avec son explication](docs/captures/02-recherche-image.jpg)
+
+**Capture 3. Extraits consultés pour la question sur le score BLEU. Le premier passage confirme la valeur 28.4.**
+
+![Extraits de la page 8 utilisés pour la réponse](docs/captures/03-extraits-consultes.jpg)
+
+### Questions posées à l'agent
+
+| Question | Outil choisi | Réponse obtenue | Vérification |
+|---|---|---|---|
+| Quel score BLEU obtient le Transformer (big) de l'anglais vers l'allemand ? | Tableaux | 28.4 | Correct, p. 8 |
+| Combien de couches contient l'encodeur ? | Texte | 6 couches identiques | Correct, p. 2 |
+| Quel est le coût d'entraînement du modèle de base ? | Texte | 3.3·10^18 FLOPs | Correct, tableau 2, p. 8 |
+| Montre le schéma de l'attention multi-têtes et explique-le. | Images | Figure 2 (droite) et explication | Bonne figure, p. 4 ; « query » est mal traduit par « question » |
+| Quelle est la pression maximale de la pompe hydraulique ? | Aucun | Refus : information absente | Correct |
+
+Les réponses ont pris de 20 à 50 secondes, et environ 7 secondes pour un refus.
+
+L'import d'un second PDF a été essayé avec une fiche de pompe **fictive**, créée pour le test. L'agent a bien expliqué le voyant orange, mais il a ajouté une consigne absente de la fiche pour le voyant rouge (voir les limites).
+
+### Tests automatisés
+
+Les 10 tests passent. Ils couvrent l'extraction du texte, des tableaux et des images, le pipeline RAG, l'agent et l'interface. Le modèle de langage y est simulé : les vraies réponses sont celles du tableau ci-dessus.
+
+### Problèmes rencontrés et solutions
+
+| Problème | Cause | Solution |
+|---|---|---|
+| Lignes des tableaux fusionnées | Tableaux presque sans filets | Lignes et colonnes reconstruites d'après la position des mots |
+| Bonne page trouvée pour 5 questions sur 8 en français | Modèle d'embeddings surtout anglophone | Recherche ajoutée en anglais : 8 sur 8 sur les mêmes questions |
+| Aucun outil appelé par l'agent | Qwen 1.5B répond sans chercher | Choix de l'outil imposé par un schéma JSON |
+| « 100 bar » inventé pour une question hors document | Le modèle répond même sans information | Refus sous un seuil de similarité |
+| « 0 bar » au lieu de 210 bar sur la fiche fictive | L'outil texte ignorait les tableaux | L'outil texte cherche maintenant dans tout le document |
+
+### Version précédente
+
+Le [compte rendu PDF](./Compte-rendu-execution-MaintiDoc.pdf) décrit la première version de MaintiDoc, qui cherchait par mots-clés dans le texte.
 
 ## Démarrage local
 
