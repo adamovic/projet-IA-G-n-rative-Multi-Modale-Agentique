@@ -38,3 +38,12 @@ ollama>=0.3.0
 # User Interface
 streamlit>=1.38.0
 
+
+# Agentic workflow, MCP, API and bot
+langgraph>=1.0.0
+mcp>=2.3.0,<3
+fastapi>=0.115.0
+uvicorn>=0.30.0
+python-multipart>=0.0.9
+httpx>=0.27.0
+python-telegram-bot>=21.0

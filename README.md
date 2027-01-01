@@ -1,6 +1,6 @@
 # MaintiDoc
 
-MaintiDoc répond aux questions d'un technicien à partir d'un document PDF : texte, tableaux et images. Un agent choisit l'outil de recherche, et chaque réponse s'affiche avec les extraits et les pages consultés.
+MaintiDoc répond aux questions d'un technicien à partir d'un document PDF : texte, tableaux et images. Un agent choisit l'outil de recherche, et chaque réponse s'affiche avec les extraits et les pages consultés. MaintiDoc consulte aussi l'historique d'un équipement par MCP et prépare des tickets, créés seulement après l'accord d'un humain.
 
 **Adam ELMERABET · Groupe G4 · IA Générative Multi Modale · EMSI**
 
@@ -15,9 +15,12 @@ MaintiDoc répond aux questions d'un technicien à partir d'un document PDF : te
 5. [Interface utilisateur](#étape-5--interface-utilisateur)
 6. [Agent](#étape-6--agent)
 7. [Résultat final](#résultat-final)
-8. [Problèmes rencontrés et solutions](#problèmes-rencontrés-et-solutions)
-9. [Démarrage local](#démarrage-local)
-10. [Limites et améliorations futures](#limites-et-améliorations-futures)
+8. [Maintenance : LangGraph, MCP et approbation](#maintenance--langgraph-mcp-et-approbation)
+9. [API et bot Telegram](#api-et-bot-telegram)
+10. [Avancement selon la feuille de route](#avancement-selon-la-feuille-de-route)
+11. [Problèmes rencontrés et solutions](#problèmes-rencontrés-et-solutions)
+12. [Démarrage local](#démarrage-local)
+13. [Limites et améliorations futures](#limites-et-améliorations-futures)
 
 ## Architecture
 
@@ -33,7 +36,7 @@ flowchart LR
     PG --> Q2[Réponse de Qwen avec pages]
 ```
 
-Ce compte rendu couvre la première partie du projet, le RAG agentique multimodal. Les essais ont été réalisés le 30 décembre 2026 sous Windows 11, avec Python 3.11, sur processeur (16 Go de RAM, sans GPU). Les réponses citées ont été générées par Qwen 2.5 1.5B.
+Les étapes 1 à 6 ci-dessous décrivent le RAG agentique multimodal. Leurs essais ont été réalisés le 30 décembre 2026 sous Windows 11, avec Python 3.11, sur processeur (16 Go de RAM, sans GPU). Les réponses citées ont été générées par Qwen 2.5 1.5B.
 
 ## Étape 1 : choix du document
 
@@ -163,7 +166,82 @@ Les réponses ont pris de 20 à 50 secondes, et environ 7 secondes pour un refus
 
 ### Tests automatisés
 
-Les 10 tests passent. Ils couvrent l'extraction du texte, des tableaux et des images, le pipeline RAG, l'agent et l'interface. Le modèle de langage y est simulé : les vraies réponses sont celles du tableau ci-dessus.
+Les 32 tests passent : 10 pour le RAG et 22 pour la maintenance, l'API et le bot. Le modèle de langage, CLIP et Telegram y sont simulés ; le serveur MCP est lancé pour de vrai. Les vraies réponses du modèle sont celles du tableau ci-dessus.
+
+## Maintenance : LangGraph, MCP et approbation
+
+**Objectif.** Consulter l'historique d'un équipement et préparer un ticket, sans jamais le créer sans accord humain. Le service de maintenance est simulé et ses données sont fictives.
+
+```mermaid
+flowchart LR
+    M[Message] --> A{Analyser}
+    A -->|question| D[Agent documentaire]
+    A -->|historique| H[Historique]
+    A -->|tickets| T[Tickets ouverts]
+    A -->|équipement manquant| P[Demander l'équipement]
+    A -->|créer un ticket| B[Brouillon]
+    B --> V{{Pause : approbation humaine}}
+    V -->|approuver| C[Créer le ticket]
+    V -->|annuler| X[Rien n'est créé]
+    H & T & B & C <--> S[(Serveur MCP)]
+```
+
+- `agents/maintenance_graph.py` décrit le graphe. La pause utilise `interrupt` de LangGraph.
+- `mcp_server/server.py` expose `get_equipment_history`, `get_open_tickets` et `create_ticket`. `mcp_server/client.py` les appelle.
+- `maintenance/` contient la base SQLite simulée, les droits et les jetons d'approbation.
+
+![Historique de PMP-101 obtenu par MCP](docs/captures/maintenance-historique.png)
+
+*Figure 8. Historique de la pompe PMP-101, lu par l'outil MCP.*
+
+![Brouillon en attente d'approbation](docs/captures/maintenance-brouillon.png)
+
+*Figure 9. Le brouillon reprend le problème saisi et la dernière intervention. À ce stade, aucun ticket n'existe.*
+
+![Ticket créé après approbation](docs/captures/maintenance-ticket.png)
+
+*Figure 10. Le ticket est créé après le clic sur « Approuver et créer ».*
+
+### Contrôles de sécurité
+
+| Risque | Protection | Vérifié par un test |
+|---|---|---|
+| Ticket créé sans accord | `create_ticket` exige un jeton signé, émis après l'approbation | Oui |
+| Contenu changé après l'accord | La signature couvre l'utilisateur, l'équipement, le titre et la description | Oui |
+| Ticket en double | Une approbation ne crée qu'un seul ticket, même si elle est rejouée | Oui |
+| Accès à un équipement interdit | Les droits sont vérifiés par le serveur, pas par l'interface | Oui |
+| Approbation par une autre personne | Seul l'auteur du brouillon peut décider | Oui |
+| Instruction cachée dans un PDF | Seul le message de l'utilisateur choisit l'action, jamais un document | Oui |
+| Ancienne approbation réutilisée | Le jeton expire après 10 minutes | Oui |
+
+Le choix de l'action repose sur des règles simples, pas sur le LLM. C'est moins souple, mais prévisible pour une action qui écrit des données. Le LLM garde le choix de l'outil de recherche documentaire.
+
+## API et bot Telegram
+
+L'API FastAPI (`api/main.py`) identifie chaque utilisateur par une clé et limite chacun à 20 demandes par minute. Le bot (`bot/telegram_bot.py`) passe toujours par l'API.
+
+| Commande | Fonction |
+|---|---|
+| `/start` | Afficher l'aide |
+| `/ask` | Poser une question documentaire |
+| `/analyze`, puis une photo | Chercher une figure proche dans le document |
+| `/history PMP-101` | Historique d'un équipement |
+| `/tickets PMP-101` | Tickets ouverts |
+| `/create_ticket PMP-101 Fuite au joint` | Préparer un brouillon |
+| `/approve` ou `/cancel` | Créer le ticket affiché, ou l'annuler |
+
+Pour une photo, CLIP cherche la figure la plus proche dans le document. Si la similarité est trop faible, MaintiDoc demande une précision au lieu de deviner.
+
+**État des essais.** Le bot a été testé avec la vraie API et un Telegram simulé. Il n'a pas encore été essayé avec un vrai compte Telegram. L'analyse de photo n'a été testée qu'avec un CLIP simulé, et son seuil de 0,85 reste à régler sur de vraies photos.
+
+## Avancement selon la feuille de route
+
+| Étape | Réalisé | Reste à faire ou différent |
+|---|---|---|
+| 1. RAG textuel | Extraction, index, citations par page, Streamlit, API | Un article au lieu de 30 à 50 documents ; PGVector et nomic-embed-text au lieu de Qdrant et BGE-M3 ; pas d'OCR |
+| 2. Multimodalité et fine-tuning | Figures indexées avec CLIP, recherche texte-image, fusion des résultats | Modèle de vision, reranker adapté et mesures nDCG@5 et MRR@10 |
+| 3. Agentique et MCP | Graphe LangGraph, serveur et client MCP, brouillons, approbation, droits | Le service de maintenance est simulé |
+| 4. Bot, sécurité, déploiement | Code du bot, API avec identités, tests de sécurité | Essai sur un vrai compte Telegram, services dans Docker Compose, évaluation sur 150 scénarios |
 
 ## Problèmes rencontrés et solutions
 
@@ -188,6 +266,17 @@ docker compose up -d --wait
 ```
 
 Le premier chargement d'un PDF l'indexe (environ deux minutes pour l'article d'exemple sur processeur) et télécharge CLIP si besoin. Les chargements suivants réutilisent l'index.
+
+La page **Maintenance** s'ouvre depuis le menu de gauche. Elle fonctionne sans Docker ni Ollama.
+
+Pour l'API et le bot, copier `.env.example` en `.env`, remplir `API_KEYS`, `TELEGRAM_BOT_TOKEN` et `TELEGRAM_USERS`, puis lancer chaque commande dans un terminal :
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --port 8000
+.\.venv\Scripts\python.exe -m bot.telegram_bot
+```
+
+La documentation de l'API est à l'adresse `http://127.0.0.1:8000/docs`. Les brouillons en attente sont gardés en mémoire : ils disparaissent si l'API redémarre.
 
 Tests :
 
