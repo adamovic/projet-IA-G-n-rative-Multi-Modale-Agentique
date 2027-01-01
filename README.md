@@ -162,7 +162,7 @@ La capture en haut de cette page montre le parcours complet : l'agent choisit la
 | Montre le schéma de l'attention multi-têtes et explique-le. | Images | Figure 2 (droite) et explication | Bonne figure, p. 4 ; « query » est mal traduit par « question » |
 | Quelle est la pression maximale de la pompe hydraulique ? | Aucun | Refus : information absente | Correct |
 
-Les réponses ont pris de 20 à 50 secondes, et environ 7 secondes pour un refus.
+Les réponses ont pris de 20 à 50 secondes, et environ 7 secondes pour un refus. Les mêmes questions ont été reposées le 1er janvier 2027 : réponses correctes en 34 à 55 secondes et refus en 8 secondes.
 
 ### Tests automatisés
 
@@ -232,7 +232,17 @@ L'API FastAPI (`api/main.py`) identifie chaque utilisateur par une clé et limit
 
 Pour une photo, CLIP cherche la figure la plus proche dans le document. Si la similarité est trop faible, MaintiDoc demande une précision au lieu de deviner.
 
-**État des essais.** Le bot a été testé avec la vraie API et un Telegram simulé. Il n'a pas encore été essayé avec un vrai compte Telegram. L'analyse de photo n'a été testée qu'avec un CLIP simulé, et son seuil de 0,85 reste à régler sur de vraies photos.
+Essai du 1er janvier 2027 avec le vrai modèle CLIP et un seuil de 0,85 :
+
+| Image envoyée | Similarité | Résultat |
+|---|---|---|
+| Les trois figures originales de l'article | 1,00 | Bonne figure |
+| Figure 1, réduite de moitié et tournée de 3° | 0,91 | Bonne figure, page 3 |
+| Figure 2 droite, mêmes modifications | 0,92 | Bonne figure, page 4 |
+| Figure 2 gauche, mêmes modifications | 0,93 | Bonne figure, page 4 |
+| Deux captures d'écran sans rapport | 0,61 et 0,63 | Demande de précision |
+
+**Limites.** Aucune vraie photo prise au téléphone n'a été essayée, et le score peut alors être plus bas. Le type d'image proposé par CLIP peut être faux pour une image sans rapport : une capture d'écran a été classée « logo ». Le bot a été testé avec la vraie API et un Telegram simulé, mais pas encore avec un vrai compte Telegram.
 
 ## Avancement selon la feuille de route
 
@@ -264,6 +274,8 @@ ollama pull nomic-embed-text
 docker compose up -d --wait
 .\.venv\Scripts\python.exe -m streamlit run ui/app.py --server.port 8517
 ```
+
+Si l'environnement a été créé avec `uv`, sans `pip`, installer les dépendances avec `uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt`.
 
 Le premier chargement d'un PDF l'indexe (environ deux minutes pour l'article d'exemple sur processeur) et télécharge CLIP si besoin. Les chargements suivants réutilisent l'index.
 
