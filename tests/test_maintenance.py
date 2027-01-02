@@ -39,7 +39,7 @@ class MaintenanceCase(unittest.TestCase):
                 "MAINTENANCE_DB": str(Path(folder.name) / "test.db"),
                 "APPROVAL_SECRET": "secret-de-test",
                 "API_KEYS": "cle-adam:adam,cle-sara:sara,cle-invite:invite",
-                "TELEGRAM_USERS": "1:cle-adam",
+                "BOT_API_KEY": "cle-du-bot",
             },
         )
         environment.start()
@@ -208,6 +208,40 @@ class BotTest(MaintenanceCase):
             asyncio.run(handler(update, context))
         return message.reply_text.call_args.args[0]
 
+    def setUp(self):
+        super().setUp()
+        accounts.link_telegram(1, accounts.telegram_code("adam"))
+
+    def test_link_code_works_once_and_expires(self):
+        code = accounts.telegram_code("invite")
+        self.assertIn("Compte relié : invite", self.send(bot.link, code.lower(), user_id=7))
+        self.assertIn("inconnu ou expiré", self.send(bot.link, code, user_id=8))
+        self.assertIsNone(accounts.telegram_user(8))
+        with patch("maintenance.accounts.time.time", return_value=0):
+            old = accounts.telegram_code("sara")
+        self.assertIn("inconnu ou expiré", self.send(bot.link, old, user_id=8))
+        accounts.unlink_telegram("invite")
+        self.assertIn("non relié", self.send(bot.history, "PMP-101", user_id=7))
+
+    def test_telegram_account_keeps_the_rights_of_its_user(self):
+        accounts.link_telegram(2, accounts.telegram_code("sara"))
+        self.assertIn("non autorisé", self.send(bot.history, "PMP-101", user_id=2))
+        accounts.link_telegram(3, accounts.telegram_code("invite"))
+        self.assertIn("Seul un technicien", self.send(bot.create_ticket, "PMP-101", "Fuite", user_id=3))
+
+    def test_telegram_identity_requires_the_bot_key(self):
+        client = TestClient(api.app)
+        for key in ("", "fausse", "cle-sara"):
+            headers = {"X-API-Key": key, "X-Telegram-Id": "1"}
+            self.assertNotEqual(client.get("/equipment/PMP-101/history", headers=headers).status_code, 200)
+            self.assertEqual(client.post("/telegram/link", json={"code": "A"}, headers=headers).status_code, 401)
+
+    @patch("api.main.document_hash", return_value="hash")
+    def test_question_is_saved_for_the_linked_user(self, document_hash):
+        with patch("agents.document_agent.ask_agent", return_value=Answer("6 [p. 3].", [Source("text", 3, "N", 0.9)])):
+            self.assertIn("Pages consultées : 3", self.send(bot.ask, "Combien", "?"))
+        self.assertEqual([r["question"] for r in accounts.exchanges("adam")], ["Combien ?"])
+
     def test_create_then_approve(self):
         data = {}
         self.assertIn("BROUILLON", self.send(bot.create_ticket, "pmp-101", "Fuite", "au", "joint", data=data))
@@ -218,13 +252,13 @@ class BotTest(MaintenanceCase):
 
     def test_history_and_unknown_account(self):
         self.assertIn("joint", self.send(bot.history, "PMP-101"))
-        self.assertEqual(self.send(bot.history, "PMP-101", user_id=99), "Compte non autorisé.")
+        self.assertEqual(self.send(bot.history, "PMP-101", user_id=99), "Compte Telegram non relié. Obtenez un code dans la page Comptes de MaintiDoc.")
 
     def test_declares_every_command(self):
         handlers = bot.build("1:jeton").handlers[0]
         commands = {command for handler in handlers for command in getattr(handler, "commands", ())}
         self.assertEqual(
-            commands, {"start", "ask", "analyze", "history", "tickets", "create_ticket", "approve", "cancel"}
+            commands, {"start", "link", "ask", "analyze", "history", "tickets", "create_ticket", "approve", "cancel"}
         )
 
 

@@ -216,6 +216,8 @@ flowchart LR
 | Page ouverte sans connexion | Chaque page exige un compte | Oui |
 | Essais répétés de mots de passe | Blocage après cinq échecs | Oui |
 | Conversation lue par un autre compte | Les requêtes filtrent sur l'utilisateur connecté | Oui |
+| Faux expéditeur Telegram | L'identifiant Telegram n'est accepté qu'avec la clé secrète du bot | Oui |
+| Code Telegram réutilisé ou ancien | Usage unique, expiration après 10 minutes | Oui |
 | Ancienne approbation réutilisée | Le jeton expire après 10 minutes | Oui |
 
 Le choix de l'action repose sur des règles simples, pas sur le LLM. C'est moins souple, mais prévisible pour une action qui écrit des données. Le LLM garde le choix de l'outil de recherche documentaire.
@@ -245,11 +247,29 @@ Chaque page demande un identifiant et un mot de passe. L'utilisateur connecté d
 
 ## API et bot Telegram
 
-L'API FastAPI (`api/main.py`) identifie chaque utilisateur par une clé, liée à un compte MaintiDoc existant, et limite chacun à 20 demandes par minute. Le bot (`bot/telegram_bot.py`) passe toujours par l'API.
+Le bot (`bot/telegram_bot.py`) passe toujours par l'API FastAPI (`api/main.py`). L'API identifie chaque personne, vérifie ses droits et la limite à 20 demandes par minute.
+
+```mermaid
+flowchart LR
+    T[Telegram] <--> B[Bot]
+    B -->|clé du bot + identifiant Telegram| A[API FastAPI]
+    N[Navigateur] --> W[Interface Streamlit]
+    A & W --> C[(Comptes, tickets, conversations)]
+    A & W --> P[(PostgreSQL + PGVector)]
+    A & W --> O[Ollama]
+```
+
+Pour relier un compte Telegram :
+
+1. Dans MaintiDoc, ouvrir **Comptes**, puis cliquer sur **Obtenir un code**.
+2. Envoyer au bot, en message privé, la ligne affichée (`/link …`). Le code sert une seule fois et expire après 10 minutes.
+
+Le compte Telegram a ensuite les mêmes droits que le compte MaintiDoc. Ses questions apparaissent aussi dans **Mes questions**.
 
 | Commande | Fonction |
 |---|---|
 | `/start` | Afficher l'aide |
+| `/link <code>` | Relier son compte MaintiDoc |
 | `/ask` | Poser une question documentaire |
 | `/analyze`, puis une photo | Chercher une figure proche dans le document |
 | `/history PMP-101` | Historique d'un équipement |
@@ -310,7 +330,11 @@ Au premier lancement, créer le compte responsable, puis les autres comptes dans
 
 La page **Maintenance** s'ouvre depuis le menu de gauche. Elle fonctionne sans Docker ni Ollama.
 
-Pour l'API et le bot, copier `.env.example` en `.env`, remplir `API_KEYS`, `TELEGRAM_BOT_TOKEN` et `TELEGRAM_USERS`, puis lancer chaque commande dans un terminal :
+### Bot Telegram
+
+1. Dans Telegram, créer un bot avec @BotFather et copier son jeton.
+2. Copier `.env.example` en `.env` et remplir `TELEGRAM_BOT_TOKEN`. Ne jamais publier ce fichier.
+3. Lancer l'API et le bot, chacun dans un terminal :
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn api.main:app --port 8000
@@ -318,6 +342,20 @@ Pour l'API et le bot, copier `.env.example` en `.env`, remplir `API_KEYS`, `TELE
 ```
 
 La documentation de l'API est à l'adresse `http://127.0.0.1:8000/docs`. Les brouillons en attente sont gardés en mémoire : ils disparaissent si l'API redémarre.
+
+### Tout lancer avec Docker Compose
+
+Ollama reste installé sur la machine, avec les deux modèles. Arrêter d'abord l'interface lancée avec Python, qui utilise le même port.
+
+```powershell
+docker compose --profile app up -d --build --wait
+docker compose --profile app --profile telegram up -d --wait
+docker compose --profile app --profile telegram down
+```
+
+La première commande lance PostgreSQL, l'API et l'interface. La deuxième ajoute le bot. La troisième arrête tout sans supprimer les données.
+
+Les ports sont ouverts seulement sur ce poste. Les services n'ont pas les droits administrateur et leur mémoire est limitée. Les versions des bibliothèques Python sont fixées dans `requirements.lock`. CLIP est téléchargé au premier usage ; pour réutiliser un cache existant, indiquer son dossier dans `HF_CACHE`.
 
 Tests :
 

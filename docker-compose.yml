@@ -1,3 +1,24 @@
+# docker compose up -d --wait                                  : PostgreSQL seul (application lancée avec Python)
+# docker compose --profile app up -d --build --wait            : PostgreSQL, API et interface
+# docker compose --profile app --profile telegram up -d --wait : la même chose avec le bot
+# Ollama reste installé sur la machine. Les ports ne sont ouverts que sur ce poste.
+
+x-app: &app
+  build: .
+  image: maintidoc
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-app-env: &app-env
+  POSTGRES_HOST: pgvector
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${POSTGRES_DB:-maintdoc_db}
+  POSTGRES_USER: ${POSTGRES_USER:-postgres}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+  OLLAMA_BASE_URL: ${OLLAMA_DOCKER_URL:-http://host.docker.internal:11434}
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+
 services:
   pgvector:
     image: pgvector/pgvector:pg16
@@ -8,16 +29,68 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgvector_data:/var/lib/postgresql/data
       - ./database/schema.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d maintdoc_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-maintdoc_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  api:
+    <<: *app
+    profiles: [app]
+    environment:
+      <<: *app-env
+      API_KEYS: ${API_KEYS:-}
+      PHOTO_MIN_SIMILARITY: ${PHOTO_MIN_SIMILARITY:-0.85}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    volumes: ["./data:/app/data", "${HF_CACHE:-hf_cache}:/cache"]
+    mem_limit: 2g
+    depends_on:
+      pgvector: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+  web:
+    <<: *app
+    profiles: [app]
+    command: ["python", "-m", "streamlit", "run", "ui/app.py", "--server.port", "8517", "--server.address", "0.0.0.0", "--server.headless", "true"]
+    environment: *app-env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:8517:8517"]
+    volumes: ["./data:/app/data", "${HF_CACHE:-hf_cache}:/cache"]
+    mem_limit: 2g
+    depends_on:
+      pgvector: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8517/_stcore/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  bot:
+    <<: *app
+    restart: "on-failure:5"
+    profiles: [telegram]
+    command: ["python", "-m", "bot.telegram_bot"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      MAINTIDOC_API_URL: http://api:8000
+    volumes: ["./data:/app/data:ro"]
+    mem_limit: 256m
+    depends_on:
+      api: {condition: service_healthy}
+
 volumes:
   pgvector_data:
     driver: local
+  hf_cache:

@@ -51,6 +51,9 @@ def connect() -> sqlite3.Connection:
             draft_id TEXT UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,
             role TEXT NOT NULL, families TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS telegram_links (telegram_id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE);
+        CREATE TABLE IF NOT EXISTS telegram_codes (code_hash TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+            expires REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS login_failures (username TEXT, at REAL);
         CREATE TABLE IF NOT EXISTS exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
             doc_hash TEXT, filename TEXT, question TEXT, answer TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);

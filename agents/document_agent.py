@@ -4,10 +4,11 @@ from typing import Literal
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_ollama import ChatOllama
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from config import settings
 from rag.pipeline import ANSWER_RULES, NOT_COVERED, QUESTION_REMINDER, Answer, format_sources
@@ -48,9 +49,12 @@ def route_then_answer(request, handler):
         question = next(m.text for m in reversed(request.messages) if isinstance(m, HumanMessage))
         reminder = HumanMessage(QUESTION_REMINDER.format(question=question))
         return handler(request.override(tools=[], messages=[*request.messages, reminder]))
-    choice = request.model.with_structured_output(ToolChoice).invoke(
-        [SystemMessage(ROUTER_PROMPT), *request.messages]
-    )
+    try:
+        choice = request.model.with_structured_output(ToolChoice).invoke(
+            [SystemMessage(ROUTER_PROMPT), *request.messages]
+        )
+    except (OutputParserException, ValidationError):  # choix illisible, par exemple coupé par la limite
+        choice = ToolChoice(outil="rechercher_texte", requete=request.messages[-1].text)
     call = {"name": choice.outil, "args": {"requete": choice.requete}, "id": "recherche"}
     return AIMessage(content="", tool_calls=[call])
 
@@ -88,6 +92,7 @@ def ask_agent(question: str, doc_hash: str, history: list[tuple[str, str]] = ())
             base_url=settings.OLLAMA_BASE_URL,
             temperature=0,
             num_ctx=4096,
+            num_predict=settings.OLLAMA_MAX_TOKENS,
             client_kwargs={"timeout": settings.OLLAMA_TIMEOUT},
         ),
         tools=_tools(doc_hash),

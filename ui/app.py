@@ -25,7 +25,7 @@ with st.spinner("Chargement des bibliothèques…"):
     from config import settings
     from ingestion.indexer import index_pdf
     from rag.pipeline import KIND_LABELS, Answer, answer_question, warnings
-    from retrieval.search import Source
+    from retrieval.search import Source, local_image
 
 sample = settings.DOCUMENTS_DIR / "Attention is all you need.pdf"
 uploaded = st.file_uploader("Importer un PDF (20 Mo maximum)", type=["pdf"], max_upload_size=20)
@@ -56,10 +56,11 @@ except (requests.RequestException, RuntimeError):
     st.stop()
 
 if st.session_state.get("chat", ("",))[0] != doc_hash:
-    saved = [
-        (row["question"], Answer(**{**row["answer"], "sources": [Source(**s) for s in row["answer"]["sources"]]}))
-        for row in accounts.exchanges(user, doc_hash)
-    ]
+    saved = []
+    for row in accounts.exchanges(user, doc_hash):
+        answer = row["answer"]
+        sources = [Source(**{**s, "image_path": local_image(s["image_path"])}) for s in answer["sources"]]
+        saved.append((row["question"], Answer(answer["text"], sources, answer["steps"])))
     st.session_state.chat = (doc_hash, saved)
 exchanges = st.session_state.chat[1]
 

@@ -1,5 +1,6 @@
 """Recherche vectorielle dans les index PGVector."""
 
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -19,6 +20,11 @@ class Source:
     text: str
     score: float
     image_path: str = ""
+
+
+def local_image(path: str) -> str:
+    """Chemin de l'image sur cette machine : l'index a pu être créé sous Windows et lu dans Docker."""
+    return str(settings.EXTRACTED_IMAGES_DIR.joinpath(*re.split(r"[\\/]", path)[-2:])) if path else ""
 
 
 @lru_cache(maxsize=256)
@@ -47,7 +53,7 @@ def _query(store, vector: list[float], doc_hash: str, kind: str | None, top_k: i
             page=node.metadata["page"],
             text=node.text,
             score=float(score),
-            image_path=node.metadata.get("image_path", ""),
+            image_path=local_image(node.metadata.get("image_path", "")),
         )
         for node, score in zip(result.nodes, result.similarities)
     ]

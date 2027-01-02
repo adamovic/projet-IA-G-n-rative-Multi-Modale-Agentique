@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     OLLAMA_TEMPERATURE: float = Field(default=0.1, env="OLLAMA_TEMPERATURE")
     OLLAMA_TIMEOUT: int = Field(default=300, env="OLLAMA_TIMEOUT")
 
+    # Longueur maximale d'une réponse : sans limite, Qwen peut générer pendant plusieurs minutes.
+    OLLAMA_MAX_TOKENS: int = Field(default=400, env="OLLAMA_MAX_TOKENS")
+
     # Text embeddings (open source model served by Ollama)
     TEXT_EMBEDDING_MODEL: str = Field(default="nomic-embed-text", env="TEXT_EMBEDDING_MODEL")
     TEXT_EMBEDDING_DIM: int = Field(default=768, env="TEXT_EMBEDDING_DIM")

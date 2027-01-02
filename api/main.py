@@ -1,4 +1,8 @@
-"""API FastAPI de MaintiDoc, utilisée par le bot. Chaque clé d'API correspond à un utilisateur."""
+"""API FastAPI de MaintiDoc. Elle vérifie l'identité et les droits de chaque appel.
+
+Le bot s'authentifie avec BOT_API_KEY et indique l'identifiant Telegram de l'expéditeur, relié à un compte.
+Les autres clients utilisent une clé personnelle (API_KEYS).
+"""
 
 import io
 import os
@@ -7,6 +11,8 @@ import tempfile
 import threading
 import time
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
@@ -19,19 +25,50 @@ from pydantic import BaseModel, Field
 from agents.maintenance_graph import decide, run
 from config import BASE_DIR, settings
 from maintenance import accounts
+from maintenance.approval import local_secret
 from mcp_server.client import ToolRefused, call_tool
 
 load_dotenv(BASE_DIR / ".env")
-app = FastAPI(title="MaintiDoc")
 
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    local_secret("BOT_API_KEY")  # créé avant que le bot, qui attend l'API, ne le lise
+    yield
+
+
+app = FastAPI(title="MaintiDoc", lifespan=_lifespan)
+
+DOCUMENT: Path = settings.DOCUMENTS_DIR / "Attention is all you need.pdf"
 CALLS_PER_MINUTE = 20
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
 _calls: dict[str, deque] = defaultdict(deque)
 _lock = threading.Lock()
 
 
-def current_user(x_api_key: Annotated[str, Header()] = "") -> str:
+def _limit(caller: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        calls = _calls[caller]
+        while calls and now - calls[0] > 60:
+            calls.popleft()
+        if len(calls) >= CALLS_PER_MINUTE:
+            raise HTTPException(429, "Trop de demandes. Réessayez dans une minute.")
+        calls.append(now)
+
+
+def _is_bot(key: str) -> bool:
+    return secrets.compare_digest(key.encode(), local_secret("BOT_API_KEY"))
+
+
+def current_user(x_api_key: Annotated[str, Header()] = "", x_telegram_id: Annotated[int, Header()] = 0) -> str:
     """API_KEYS=cle1:adam,cle2:sara, avec des comptes MaintiDoc existants. Sans clé, tout est refusé."""
+    if _is_bot(x_api_key):
+        user = accounts.telegram_user(x_telegram_id)
+        if user is None:
+            raise HTTPException(401, "Compte Telegram non relié. Obtenez un code dans la page Comptes de MaintiDoc.")
+        _limit(user)
+        return user
     user = None
     for entry in filter(None, os.environ.get("API_KEYS", "").split(",")):
         key, _, name = entry.strip().partition(":")
@@ -39,14 +76,7 @@ def current_user(x_api_key: Annotated[str, Header()] = "") -> str:
             user = name
     if user is None or accounts.get(user) is None:
         raise HTTPException(401, "Clé d'API absente ou inconnue.")
-    now = time.monotonic()
-    with _lock:
-        calls = _calls[user]
-        while calls and now - calls[0] > 60:
-            calls.popleft()
-        if len(calls) >= CALLS_PER_MINUTE:
-            raise HTTPException(429, "Trop de demandes. Réessayez dans une minute.")
-        calls.append(now)
+    _limit(user)
     return user
 
 
@@ -58,8 +88,7 @@ def document_hash() -> str:
     """Indexe le document de référence au premier appel."""
     from ingestion.indexer import index_pdf
 
-    pdf: Path = settings.DOCUMENTS_DIR / "Attention is all you need.pdf"
-    return index_pdf(pdf.read_bytes(), pdf.name)
+    return index_pdf(DOCUMENT.read_bytes(), DOCUMENT.name)
 
 
 class Question(BaseModel):
@@ -69,6 +98,10 @@ class Question(BaseModel):
 class TicketRequest(BaseModel):
     equipment_id: str = Field(pattern=r"^[A-Z]{3}-\d{3}$")
     problem: str = Field(min_length=3, max_length=1000)
+
+
+class LinkRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
 
 
 class Decision(BaseModel):
@@ -94,11 +127,23 @@ def health():
     return {"status": "ok"}
 
 
+@app.post("/telegram/link")
+def link(body: LinkRequest, x_telegram_id: Annotated[int, Header()], x_api_key: Annotated[str, Header()] = ""):
+    if not _is_bot(x_api_key):
+        raise HTTPException(401, "Clé d'API absente ou inconnue.")
+    _limit(f"telegram:{x_telegram_id}")
+    try:
+        return {"username": accounts.link_telegram(x_telegram_id, body.code)}
+    except accounts.AccountError as error:
+        raise HTTPException(403, str(error)) from None
+
+
 @app.post("/ask")
 def ask(body: Question, user: User):
     from agents.document_agent import ask_agent
 
     answer = ask_agent(body.message, document_hash())
+    accounts.save_exchange(user, document_hash(), DOCUMENT.name, body.message, asdict(answer))
     return {"answer": answer.text, "pages": sorted({source.page for source in answer.sources})}
 
 

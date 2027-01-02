@@ -1,6 +1,6 @@
 """Bot Telegram de MaintiDoc. Il appelle seulement l'API, qui vérifie les droits.
 
-Variables : TELEGRAM_BOT_TOKEN, MAINTIDOC_API_URL et TELEGRAM_USERS=<id Telegram>:<clé d'API>,...
+Variables : TELEGRAM_BOT_TOKEN et MAINTIDOC_API_URL. Chaque personne relie son compte avec /link.
 """
 
 import logging
@@ -13,28 +13,24 @@ from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
+from maintenance.approval import local_secret
+
 HELP = (
     "MaintiDoc, assistant documentaire.\n"
+    "/link <code> : relier votre compte (code dans la page Comptes)\n"
     "/ask <question>\n/analyze puis envoyez une photo\n/history PMP-101\n/tickets PMP-101\n"
     "/create_ticket PMP-101 <problème>\n/approve : créer le ticket affiché\n/cancel : annuler"
 )
-
-
-def user_keys() -> dict[int, str]:
-    entries = filter(None, os.environ.get("TELEGRAM_USERS", "").split(","))
-    return {int(chat): key for chat, _, key in (entry.strip().partition(":") for entry in entries)}
+MAX_MESSAGE = 4000  # Telegram refuse au-delà de 4096 caractères
 
 
 async def call(update: Update, method: str, path: str, **options):
     """Réponse JSON de l'API, ou None après avoir affiché le refus."""
-    key = user_keys().get(update.effective_user.id)
-    if key is None:
-        await update.effective_message.reply_text("Compte non autorisé.")
-        return None
+    headers = {"X-API-Key": local_secret("BOT_API_KEY").decode(), "X-Telegram-Id": str(update.effective_user.id)}
     url = os.environ.get("MAINTIDOC_API_URL", "http://127.0.0.1:8000")
     try:
         async with httpx.AsyncClient(base_url=url, timeout=300) as client:
-            response = await client.request(method, path, headers={"X-API-Key": key}, **options)
+            response = await client.request(method, path, headers=headers, **options)
     except httpx.HTTPError:
         await update.effective_message.reply_text("L'API MaintiDoc est injoignable.")
         return None
@@ -50,18 +46,28 @@ async def call(update: Update, method: str, path: str, **options):
 
 def _with_pages(result: dict) -> str:
     pages = ", ".join(map(str, result["pages"]))
-    return result["answer"] + (f"\n\nPages consultées : {pages}" if pages else "")
+    return result["answer"][:MAX_MESSAGE] + (f"\n\nPages consultées : {pages}" if pages else "")
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(HELP)
 
 
+async def link(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if len(context.args) != 1:
+        await update.effective_message.reply_text("Exemple : /link ABCDE23456 (code dans la page Comptes)")
+    elif result := await call(update, "POST", "/telegram/link", json={"code": context.args[0]}):
+        await update.effective_message.reply_text(f"Compte relié : {result['username']}. Essayez /history PMP-101.")
+
+
 async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE):
     question = " ".join(context.args)
     if not question:
         await update.effective_message.reply_text("Exemple : /ask Combien de couches contient l'encodeur ?")
-    elif result := await call(update, "POST", "/ask", json={"message": question}):
+        return
+    # Le modèle répond en 30 à 90 secondes sur processeur : on prévient tout de suite.
+    await update.effective_message.reply_text("Recherche dans le document…")
+    if result := await call(update, "POST", "/ask", json={"message": question}):
         await update.effective_message.reply_text(_with_pages(result))
 
 
@@ -70,9 +76,6 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id not in user_keys():
-        await update.effective_message.reply_text("Compte non autorisé.")
-        return
     file = await update.effective_message.photo[-1].get_file()
     content = bytes(await file.download_as_bytearray())
     if result := await call(update, "POST", "/analyze", files={"photo": ("photo.jpg", content)}):
@@ -86,7 +89,7 @@ async def _list(update, context, name: str, empty: str, line):
         return
     rows = await call(update, "GET", f"/equipment/{equipment_id}/{name}")
     if rows is not None:
-        await update.effective_message.reply_text("\n".join(map(line, rows)) or empty)
+        await update.effective_message.reply_text("\n".join(map(line, rows))[:MAX_MESSAGE] or empty)
 
 
 async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -132,10 +135,11 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def build(token: str) -> Application:
-    application = Application.builder().token(token).build()
-    for command in (start, ask, analyze, history, tickets, create_ticket, approve, cancel):
-        application.add_handler(CommandHandler(command.__name__, command))
-    application.add_handler(MessageHandler(filters.PHOTO, photo))
+    application = Application.builder().token(token).concurrent_updates(True).build()
+    for command in (start, link, ask, analyze, history, tickets, create_ticket, approve, cancel):
+        # En privé seulement : un groupe verrait les codes et l'historique.
+        application.add_handler(CommandHandler(command.__name__, command, filters=filters.ChatType.PRIVATE))
+    application.add_handler(MessageHandler(filters.PHOTO & filters.ChatType.PRIVATE, photo))
     return application
 
 
@@ -143,4 +147,7 @@ if __name__ == "__main__":
     load_dotenv(Path(__file__).resolve().parents[1] / ".env")
     # httpx écrit l'URL de chaque appel, donc le jeton du bot : on masque ces lignes.
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    build(os.environ["TELEGRAM_BOT_TOKEN"]).run_polling()
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise SystemExit("TELEGRAM_BOT_TOKEN est vide. Créez un bot avec @BotFather et mettez son jeton dans .env.")
+    build(token).run_polling()

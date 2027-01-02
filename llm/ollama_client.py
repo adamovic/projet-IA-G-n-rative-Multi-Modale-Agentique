@@ -107,6 +107,7 @@ class OllamaClient:
             "stream": False,
             "options": {
                 "temperature": temp,
+                "num_predict": settings.OLLAMA_MAX_TOKENS,
             },
         }
 

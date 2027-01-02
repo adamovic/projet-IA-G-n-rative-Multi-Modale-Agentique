@@ -55,3 +55,4 @@ $RECYCLE.BIN/
 # Service de maintenance simulé
 data/maintenance.db*
 data/.approval_secret
+data/.bot_api_key

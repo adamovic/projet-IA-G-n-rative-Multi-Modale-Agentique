@@ -13,7 +13,7 @@ from agents.document_agent import ToolChoice, ask_agent
 from config import BASE_DIR
 from maintenance import accounts
 from rag.pipeline import NOT_COVERED, Answer, answer_question, warnings
-from retrieval.search import Source, search_images
+from retrieval.search import Source, local_image, search_images
 
 SOURCE = Source("text", 3, "The encoder has N = 6 layers.", 0.9)
 IMAGES = [Source("image", page, f"Figure {page}", 0.5, f"p{page}.png") for page in (3, 4)]
@@ -38,6 +38,11 @@ class RagTest(unittest.TestCase):
     def test_question_outside_document_skips_generation(self, covered, generate):
         self.assertEqual(answer_question("volcan", "hash").text, NOT_COVERED)
         generate.assert_not_called()
+
+    def test_image_path_is_portable(self):
+        for path in (r"C:\projet\data\extracted_images\abc\p3.png", "/app/data/extracted_images/abc/p3.png"):
+            self.assertTrue(Path(local_image(path)).as_posix().endswith("data/extracted_images/abc/p3.png"))
+        self.assertEqual(local_image(""), "")
 
     def test_warns_about_unsupported_pages_and_numbers(self):
         self.assertEqual(warnings(Answer("N = 6 [p. 3].", [SOURCE])), [])
@@ -67,6 +72,11 @@ class AgentTest(unittest.TestCase):
         self.assertEqual((answer.text, answer.sources), ("6 [p. 3].", [SOURCE]))
         self.assertEqual(answer.steps, ["rechercher_texte('layers')"])
         search.assert_called_once_with("layers", "hash")
+
+    def test_unreadable_tool_choice_falls_back_to_text_search(self, search):
+        broken = RunnableLambda(lambda messages: ToolChoice.model_validate_json('{"outil": "recher'))
+        with patch.object(FakeModel, "with_structured_output", return_value=broken):
+            self.assertEqual(self.ask(covered=True).steps, ["rechercher_texte('Combien de couches ?')"])
 
     def test_question_outside_document_is_refused(self, search):
         answer = self.ask(covered=False)

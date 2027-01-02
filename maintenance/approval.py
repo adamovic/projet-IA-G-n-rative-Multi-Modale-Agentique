@@ -8,7 +8,7 @@ import secrets
 import time
 from pathlib import Path
 
-SECRET_PATH = Path(__file__).resolve().parents[1] / "data" / ".approval_secret"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 VALIDITY_SECONDS = 600
 
 
@@ -16,23 +16,24 @@ class InvalidApproval(Exception):
     """Le jeton est absent, modifié, expiré ou ne correspond pas au ticket."""
 
 
-def _secret() -> bytes:
-    """Secret de l'environnement, sinon secret aléatoire créé sur ce poste (ignoré par git)."""
-    if value := os.environ.get("APPROVAL_SECRET"):
+def local_secret(name: str) -> bytes:
+    """Secret de l'environnement, sinon secret aléatoire créé dans data/ (ignoré par git)."""
+    if value := os.environ.get(name):
         return value.encode()
-    if not SECRET_PATH.is_file():
-        SECRET_PATH.parent.mkdir(parents=True, exist_ok=True)
+    path = DATA_DIR / f".{name.lower()}"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with SECRET_PATH.open("x") as file:
+            with path.open("x") as file:
                 file.write(secrets.token_hex(32))
         except FileExistsError:
             pass
-    return SECRET_PATH.read_bytes()
+    return path.read_bytes()
 
 
 def _sign(draft_id: str, expires: int, user: str, equipment_id: str, title: str, description: str) -> str:
     content = json.dumps([draft_id, expires, user, equipment_id, title, description], ensure_ascii=False)
-    return hmac.new(_secret(), content.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(local_secret("APPROVAL_SECRET"), content.encode(), hashlib.sha256).hexdigest()
 
 
 def issue_token(draft_id: str, user: str, equipment_id: str, title: str, description: str) -> str:

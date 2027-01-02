@@ -44,6 +44,18 @@ with st.form("password", clear_on_submit=True):
             st.session_state.login = (user, accounts.get(user)["password_hash"])
             st.success("Mot de passe changé.")
 
+st.subheader("Telegram")
+if accounts.has_telegram(user):
+    st.write("Un compte Telegram est relié à votre compte.")
+    if st.button("Supprimer le lien"):
+        accounts.unlink_telegram(user)
+        st.rerun()
+else:
+    st.write("Reliez votre compte Telegram pour poser vos questions et gérer vos tickets depuis le bot.")
+    if st.button("Obtenir un code"):
+        st.code(f"/link {accounts.telegram_code(user)}", language=None)
+        st.caption("Envoyez ce message au bot dans les dix minutes. Ne le partagez pas.")
+
 if account["role"] != "responsable":
     st.stop()
 

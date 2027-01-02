@@ -14,6 +14,8 @@ MIN_PASSWORD = 8
 MAX_PASSWORD = 128
 MAX_FAILURES = 5
 LOCK_SECONDS = 300
+CODE_SECONDS = 600
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # sans 0/O ni 1/I
 
 
 class AccountError(ValueError):
@@ -147,6 +149,54 @@ def authenticate(username: str, password: str) -> dict:
         with db:
             db.execute("DELETE FROM login_failures WHERE username = ?", (username,))
         return dict(account)
+
+
+# Telegram : un code à usage unique relie un compte Telegram au compte connecté.
+
+
+def _code_hash(code: str) -> str:
+    return hashlib.sha256(code.strip().upper().encode()).hexdigest()
+
+
+def telegram_code(username: str) -> str:
+    """Nouveau code, valable dix minutes. Il remplace le précédent."""
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(10))
+    with closing(connect()) as db, db:
+        db.execute(
+            "INSERT OR REPLACE INTO telegram_codes VALUES (?, ?, ?)",
+            (_code_hash(code), username, time.time() + CODE_SECONDS),
+        )
+    return code
+
+
+def link_telegram(telegram_id: int, code: str) -> str:
+    """Consomme le code et renvoie le nom du compte relié."""
+    with closing(connect()) as db, db:
+        row = db.execute(
+            "DELETE FROM telegram_codes WHERE code_hash = ? RETURNING username, expires", (_code_hash(code),)
+        ).fetchone()
+        if row is not None and row["expires"] >= time.time():
+            # REPLACE retire aussi l'ancien lien de ce compte ou de ce Telegram.
+            db.execute("INSERT OR REPLACE INTO telegram_links VALUES (?, ?)", (telegram_id, row["username"]))
+            return row["username"]
+    raise AccountError("Code inconnu ou expiré. Créez-en un nouveau dans la page Comptes.")
+
+
+def telegram_user(telegram_id: int) -> str | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT username FROM telegram_links WHERE telegram_id = ?", (telegram_id,)).fetchone()
+        return row["username"] if row else None
+
+
+def has_telegram(username: str) -> bool:
+    with closing(connect()) as db:
+        return db.execute("SELECT 1 FROM telegram_links WHERE username = ?", (username,)).fetchone() is not None
+
+
+def unlink_telegram(username: str) -> None:
+    with closing(connect()) as db, db:
+        db.execute("DELETE FROM telegram_links WHERE username = ?", (username,))
+        db.execute("DELETE FROM telegram_codes WHERE username = ?", (username,))
 
 
 # Conversations : chaque fonction filtre sur l'utilisateur connecté.
