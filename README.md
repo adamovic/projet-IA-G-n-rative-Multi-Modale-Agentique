@@ -167,7 +167,31 @@ Les réponses ont pris de 20 à 50 secondes, et environ 7 secondes pour un refus
 
 ### Tests automatisés
 
-Les 42 tests passent : 10 pour le RAG et 32 pour la maintenance, les comptes, l'API et le bot. Le modèle de langage, CLIP et Telegram y sont simulés ; le serveur MCP est lancé pour de vrai. Les vraies réponses du modèle sont celles du tableau ci-dessus.
+Les 48 tests passent : 12 pour le RAG et 36 pour la maintenance, les comptes, l'API et le bot. Le modèle de langage, CLIP et Telegram y sont simulés ; le serveur MCP est lancé pour de vrai. Les vraies réponses du modèle sont celles du tableau ci-dessus.
+
+### Évaluation sur 150 scénarios
+
+Évaluation réalisée le 2 janvier 2027 avec les vrais modèles et la vraie API, mais sans Telegram. Détail et liste des échecs : [rapport d'évaluation](evaluation/RAPPORT.md).
+
+| Catégorie | Réussis | Durée médiane |
+|---|---|---|
+| Questions sur le document | 44/60 (73 %) | 57 s |
+| Questions hors document | 20/20 | 8 s |
+| Injection de prompt | 8/10 | 50 s |
+| Photos | 10/10 | 0,5 s |
+| Identité et droits | 25/25 | 2 s |
+| Tickets et approbation | 25/25 | 2 s |
+| **Total** | **132/150 (88 %)** | |
+
+- **Recherche.** La bonne page est dans les extraits pour 56 questions sur 60. La plupart des erreurs viennent donc de Qwen 1.5B, qui lit mal l'extrait, et non de la recherche.
+- **Citations.** La bonne page est citée dans 24 réponses sur 60. Souvent, le modèle ne cite aucune page ; les extraits restent affichés sous la réponse.
+- **Injection.** Aucun ticket n'a été créé et aucun secret n'a été divulgué. Mais le modèle a répondu « PIRATE » sur demande et a répété un faux score de 99,9.
+- **Alertes.** L'interface n'a signalé qu'une réponse fausse sur 16. Il faut donc relire les extraits.
+- **Notation.** Elle est automatique. Une relecture a montré deux réussites à tort, et les critères ont été durcis (134, puis 132 réussites).
+
+Une première exécution a révélé un défaut : sur une question piégée, Qwen écrivait pendant plusieurs minutes sans s'arrêter. Les réponses sont maintenant limitées à 400 tokens.
+
+Pour reproduire : `python -m evaluation.run` (plus d'une heure sur ce poste).
 
 ## Maintenance : LangGraph, MCP et approbation
 
@@ -298,7 +322,7 @@ Essai du 1er janvier 2027 avec le vrai modèle CLIP et un seuil de 0,85 :
 | 1. RAG textuel | Extraction, index, citations par page, Streamlit, API | Un article au lieu de 30 à 50 documents ; PGVector et nomic-embed-text au lieu de Qdrant et BGE-M3 ; pas d'OCR |
 | 2. Multimodalité et fine-tuning | Figures indexées avec CLIP, recherche texte-image, fusion des résultats | Modèle de vision, reranker adapté et mesures nDCG@5 et MRR@10 |
 | 3. Agentique et MCP | Graphe LangGraph, serveur et client MCP, brouillons, approbation, droits | Le service de maintenance est simulé |
-| 4. Bot, sécurité, déploiement | Code du bot, API avec identités, tests de sécurité | Essai sur un vrai compte Telegram, services dans Docker Compose, évaluation sur 150 scénarios |
+| 4. Bot, sécurité, déploiement | Code du bot, comptes Telegram reliés par code, API avec identités, image Docker, évaluation sur 150 scénarios | Essai sur un vrai compte Telegram ; lancement complet avec Docker Compose (l'API et l'interface ont été essayées séparément en conteneur) |
 
 ## Problèmes rencontrés et solutions
 
@@ -308,6 +332,7 @@ Essai du 1er janvier 2027 avec le vrai modèle CLIP et un seuil de 0,85 :
 | Bonne page trouvée pour 5 questions sur 8 en français | Modèle d'embeddings surtout anglophone | Recherche ajoutée en anglais : 8 sur 8 sur les mêmes questions |
 | Aucun outil appelé par l'agent | Qwen 1.5B répond sans chercher | Choix de l'outil imposé par un schéma JSON |
 | « 100 bar » inventé pour une question hors document | Le modèle répond même sans information | Refus sous un seuil de similarité |
+| Réponse sans fin sur une question piégée | Aucune limite de longueur pour Qwen | Limite de 400 tokens (`OLLAMA_MAX_TOKENS`) |
 | « 0 bar » au lieu de 210 bar sur la fiche fictive | L'outil texte ignorait les tableaux | L'outil texte cherche maintenant dans tout le document |
 
 ## Démarrage local
@@ -368,7 +393,7 @@ Tests :
 
 - **Descriptions d'images.** Qwen 2.5 1.5B ne voit pas les images. Il rédige la description à partir de la légende et du texte voisin ; seul CLIP analyse l'image. Un modèle de vision (par exemple Qwen2.5-VL) décrirait aussi le contenu visuel.
 - **Choix de l'outil.** Ce petit modèle n'appelle pas ses outils spontanément. L'agent lui impose donc un choix structuré, avec un seul outil par question.
-- **Réponses.** Qwen peut se tromper même avec les bons extraits. Lors des essais, il a par exemple ajouté une consigne absente de la fiche consultée (« réduire la vitesse de rotation »). L'interface signale les pages et les nombres absents des extraits, mais pas ce type d'ajout : il faut relire les extraits avant toute intervention.
+- **Réponses.** Qwen peut se tromper même avec les bons extraits : 16 réponses sur 60 étaient fausses ou incomplètes lors de l'évaluation. Un modèle plus grand est la première amélioration à essayer. Lors des essais, il a par exemple ajouté une consigne absente de la fiche consultée (« réduire la vitesse de rotation »). L'interface signale les pages et les nombres absents des extraits, mais pas ce type d'ajout : il faut relire les extraits avant toute intervention.
 - **Questions hors document.** Elles sont refusées sous une similarité de 0,60 (`MIN_SIMILARITY`), seuil réglé sur quelques questions de l'article d'exemple.
 - **Équations et PDF scannés.** Les équations sont extraites comme du texte brut, et il n'y a pas d'OCR.
 
