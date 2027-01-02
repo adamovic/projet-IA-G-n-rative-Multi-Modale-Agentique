@@ -322,7 +322,7 @@ Essai du 1er janvier 2027 avec le vrai modèle CLIP et un seuil de 0,85 :
 | 1. RAG textuel | Extraction, index, citations par page, Streamlit, API | Un article au lieu de 30 à 50 documents ; PGVector et nomic-embed-text au lieu de Qdrant et BGE-M3 ; pas d'OCR |
 | 2. Multimodalité et fine-tuning | Figures indexées avec CLIP, recherche texte-image, fusion des résultats | Modèle de vision, reranker adapté et mesures nDCG@5 et MRR@10 |
 | 3. Agentique et MCP | Graphe LangGraph, serveur et client MCP, brouillons, approbation, droits | Le service de maintenance est simulé |
-| 4. Bot, sécurité, déploiement | Code du bot, comptes Telegram reliés par code, API avec identités, image Docker, évaluation sur 150 scénarios | Essai sur un vrai compte Telegram ; lancement complet avec Docker Compose (l'API et l'interface ont été essayées séparément en conteneur) |
+| 4. Bot, sécurité, déploiement | Code du bot, comptes Telegram reliés par code, API avec identités, Docker Compose, évaluation sur 150 scénarios | Essai sur un vrai compte Telegram ; pas d'hébergement public |
 
 ## Problèmes rencontrés et solutions
 
@@ -379,6 +379,8 @@ docker compose --profile app --profile telegram down
 ```
 
 La première commande lance PostgreSQL, l'API et l'interface. La deuxième ajoute le bot. La troisième arrête tout sans supprimer les données.
+
+Essai du 2 janvier 2027, avec une base vide et l'image déjà construite : PostgreSQL, l'API et l'interface démarrent en 20 secondes. Un ticket a été préparé, approuvé et relu, et un équipement interdit a été refusé (403). La première question a pris 189 secondes, indexation du PDF comprise : « 6 couches identiques [p. 2] ». L'API utilisait alors 1,3 Go de mémoire. Le service du bot n'a pas été essayé avec un vrai jeton.
 
 Les ports sont ouverts seulement sur ce poste. Les services n'ont pas les droits administrateur et leur mémoire est limitée. Les versions des bibliothèques Python sont fixées dans `requirements.lock`. CLIP est téléchargé au premier usage ; pour réutiliser un cache existant, indiquer son dossier dans `HF_CACHE`.
 
