@@ -1,4 +1,7 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from langchain_core.messages import AIMessage
@@ -8,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from agents.document_agent import ToolChoice, ask_agent
 from config import BASE_DIR
+from maintenance import accounts
 from rag.pipeline import NOT_COVERED, Answer, answer_question, warnings
 from retrieval.search import Source, search_images
 
@@ -70,10 +74,20 @@ class AgentTest(unittest.TestCase):
 
 
 class AppTestCase(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        environment = patch.dict(os.environ, {"MAINTENANCE_DB": str(Path(folder.name) / "test.db")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        accounts.create_first("chef", "mot-de-passe-de-test")
+
     @patch("ingestion.indexer.index_pdf", return_value="hash")
     def test_question_shows_answer_and_sources(self, index):
         with patch("agents.document_agent.ask_agent", return_value=Answer("6 [p. 3].", [SOURCE], ["x"])):
-            app = AppTest.from_file(str(BASE_DIR / "ui" / "app.py"), default_timeout=60).run()
+            app = AppTest.from_file(str(BASE_DIR / "ui" / "app.py"), default_timeout=60)
+            app.session_state["login"] = ("chef", accounts.get("chef")["password_hash"])
+            app.run()
             app.chat_input[0].set_value("Combien de couches ?").run()
         self.assertFalse(app.exception)
         self.assertIn("6 [p. 3].", [item.value for item in app.text])

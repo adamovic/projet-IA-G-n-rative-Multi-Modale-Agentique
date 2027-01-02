@@ -14,12 +14,9 @@ from maintenance.approval import verify_token
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "data" / "maintenance.db"
 
-# Utilisateur -> (rôle, familles d'équipements autorisées)
-USERS = {
-    "adam": ("technicien", {"pompe", "convoyeur"}),
-    "sara": ("technicien", {"convoyeur"}),
-    "invite": ("lecteur", {"pompe"}),
-}
+# Le responsable gère les comptes et accède à tous les équipements (voir maintenance/accounts.py).
+ROLES = ("responsable", "technicien", "lecteur")
+FAMILIES = ("pompe", "convoyeur")
 EQUIPMENT = [
     ("PMP-101", "pompe", "Pompe hydraulique, atelier A"),
     ("PMP-102", "pompe", "Pompe de secours, atelier A"),
@@ -52,6 +49,11 @@ def connect() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, equipment_id TEXT,
             title TEXT, description TEXT, created_by TEXT, status TEXT DEFAULT 'ouvert',
             draft_id TEXT UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,
+            role TEXT NOT NULL, families TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS login_failures (username TEXT, at REAL);
+        CREATE TABLE IF NOT EXISTS exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
+            doc_hash TEXT, filename TEXT, question TEXT, answer TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
         """
     )
     if db.execute("SELECT 1 FROM equipment LIMIT 1").fetchone():
@@ -69,23 +71,30 @@ def connect() -> sqlite3.Connection:
 
 
 def _authorize(db: sqlite3.Connection, user: str, equipment_id: str, write: bool = False) -> sqlite3.Row:
-    role, families = USERS.get(user, ("", set()))
+    account = db.execute("SELECT role, families FROM accounts WHERE username = ?", (user,)).fetchone()
+    role, families = (account["role"], account["families"].split(",")) if account else ("", [])
+    if role == "responsable":
+        families = FAMILIES
     equipment = db.execute("SELECT * FROM equipment WHERE id = ?", (equipment_id,)).fetchone()
     # Même message dans les deux cas : on ne révèle pas l'existence d'un équipement interdit.
     if equipment is None or equipment["family"] not in families:
         raise AccessDenied(f"Équipement {equipment_id} inconnu ou non autorisé pour cet utilisateur.")
-    if write and role != "technicien":
-        raise AccessDenied("Seul un technicien peut créer un ticket.")
+    if write and role not in ("technicien", "responsable"):
+        raise AccessDenied("Seul un technicien ou un responsable peut créer un ticket.")
     return equipment
 
 
 def equipment_history(user: str, equipment_id: str) -> list[dict]:
+    """Interventions et tickets. `user` est l'auteur du ticket, vide pour une intervention d'exemple."""
     with closing(connect()) as db:
         _authorize(db, user, equipment_id)
         rows = db.execute(
-            "SELECT date, event FROM history WHERE equipment_id = ? ORDER BY date DESC", (equipment_id,)
+            "SELECT date, event, '' AS user, 0 AS position FROM history WHERE equipment_id = ?1"
+            " UNION ALL SELECT date(created_at), 'Ticket n° ' || id || ' créé par ' || created_by || ' : ' || title,"
+            " created_by, id FROM tickets WHERE equipment_id = ?1 ORDER BY date DESC, position DESC",
+            (equipment_id,),
         )
-        return [dict(row) for row in rows]
+        return [{"date": row["date"], "event": row["event"], "user": row["user"]} for row in rows]
 
 
 def open_tickets(user: str, equipment_id: str) -> list[dict]:

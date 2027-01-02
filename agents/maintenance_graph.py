@@ -91,7 +91,7 @@ def tickets(state: State) -> dict:
         rows = call_tool(state["user"], "get_open_tickets", equipment_id=state["equipment_id"])
     except ToolRefused as error:
         return {"answer": str(error)}
-    lines = [f"- n° {row['id']} : {row['title']}" for row in rows] or ["Aucun ticket ouvert."]
+    lines = [f"- n° {row['id']} : {row['title']} (créé par {row['created_by']})" for row in rows] or ["Aucun ticket ouvert."]
     return {"answer": f"Tickets ouverts de {state['equipment_id']}\n" + "\n".join(lines)}
 
 
@@ -99,9 +99,10 @@ def prepare_draft(state: State) -> dict:
     """Reprend les mots du technicien après « : » et la dernière intervention connue."""
     try:
         store.check_can_create(state["user"], state["equipment_id"])
-        past = call_tool(state["user"], "get_equipment_history", equipment_id=state["equipment_id"])
+        rows = call_tool(state["user"], "get_equipment_history", equipment_id=state["equipment_id"])
     except (ToolRefused, store.AccessDenied) as error:
         return {"answer": str(error), "draft": {}}
+    past = [row for row in rows if not row["user"]]  # les tickets ne sont pas des interventions
     problem = state["message"].split(":", 1)[-1].strip()[:1000]
     description = f"Signalé par {state['user']} : {problem}"
     if past:

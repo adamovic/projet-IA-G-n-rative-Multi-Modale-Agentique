@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from agents.maintenance_graph import decide, run
 from config import BASE_DIR, settings
-from maintenance.store import USERS
+from maintenance import accounts
 from mcp_server.client import ToolRefused, call_tool
 
 load_dotenv(BASE_DIR / ".env")
@@ -31,13 +31,13 @@ _lock = threading.Lock()
 
 
 def current_user(x_api_key: Annotated[str, Header()] = "") -> str:
-    """API_KEYS=cle1:adam,cle2:sara. Sans clé configurée, tous les accès sont refusés."""
+    """API_KEYS=cle1:adam,cle2:sara, avec des comptes MaintiDoc existants. Sans clé, tout est refusé."""
     user = None
     for entry in filter(None, os.environ.get("API_KEYS", "").split(",")):
         key, _, name = entry.strip().partition(":")
         if key and secrets.compare_digest(key.encode(), x_api_key.encode()):
             user = name
-    if user not in USERS:
+    if user is None or accounts.get(user) is None:
         raise HTTPException(401, "Clé d'API absente ou inconnue.")
     now = time.monotonic()
     with _lock:

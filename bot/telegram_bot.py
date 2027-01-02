@@ -94,7 +94,10 @@ async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def tickets(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await _list(update, context, "tickets", "Aucun ticket ouvert.", lambda r: f"n° {r['id']} : {r['title']}")
+    await _list(
+        update, context, "tickets", "Aucun ticket ouvert.",
+        lambda r: f"n° {r['id']} : {r['title']} (créé par {r['created_by']})"
+    )
 
 
 async def create_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE):

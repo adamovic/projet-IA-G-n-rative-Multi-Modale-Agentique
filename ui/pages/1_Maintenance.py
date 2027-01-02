@@ -8,20 +8,17 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agents.maintenance_graph import decide, run
-from maintenance.store import EQUIPMENT, USERS
+from maintenance.store import EQUIPMENT
+from ui.auth import require_login
 
 st.set_page_config(page_title="MaintiDoc · Maintenance", page_icon="🔧")
 st.title("Maintenance")
 st.caption("Service simulé, données fictives. Un ticket n'est créé qu'après votre approbation.")
 
-user = st.selectbox("Utilisateur (démonstration)", list(USERS), format_func=lambda u: f"{u} · {USERS[u][0]}")
+user = require_login()["username"]
 equipment = st.selectbox(
     "Équipement", [item[0] for item in EQUIPMENT], format_func=lambda i: f"{i} · {dict((e[0], e[2]) for e in EQUIPMENT)[i]}"
 )
-# Changer d'utilisateur abandonne l'affichage du brouillon d'un autre.
-if st.session_state.get("maintenance_user") != user:
-    st.session_state.maintenance_user = user
-    st.session_state.result = None
 
 left, right = st.columns(2)
 if left.button("Voir l'historique", width="stretch"):

@@ -1,0 +1,6 @@
+# L'interface n'est joignable que depuis ce poste, pas depuis le réseau.
+[server]
+address = "localhost"
+
+[browser]
+gatherUsageStats = false

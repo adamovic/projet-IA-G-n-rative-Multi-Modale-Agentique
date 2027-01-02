@@ -1,6 +1,7 @@
 """Streamlit entry point for MaintiDoc."""
 
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pymupdf
@@ -13,12 +14,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 st.set_page_config(page_title="MaintiDoc", page_icon="📄")
 st.title("MaintiDoc")
 
+from maintenance import accounts
+from ui.auth import require_login
+
+user = require_login()["username"]
+
 # PyTorch et LangChain mettent plusieurs secondes à se charger : la page s'affiche avant.
 with st.spinner("Chargement des bibliothèques…"):
     from agents.document_agent import ask_agent
     from config import settings
     from ingestion.indexer import index_pdf
-    from rag.pipeline import KIND_LABELS, answer_question, warnings
+    from rag.pipeline import KIND_LABELS, Answer, answer_question, warnings
+    from retrieval.search import Source
 
 sample = settings.DOCUMENTS_DIR / "Attention is all you need.pdf"
 uploaded = st.file_uploader("Importer un PDF (20 Mo maximum)", type=["pdf"], max_upload_size=20)
@@ -48,13 +55,17 @@ except (requests.RequestException, RuntimeError):
     st.error("Ollama n’a pas pu traiter le document. Vérifiez que le service et les modèles sont disponibles.")
     st.stop()
 
-if st.session_state.get("doc_hash") != doc_hash:
-    st.session_state.doc_hash = doc_hash
-    st.session_state.exchanges = []
+if st.session_state.get("chat", ("",))[0] != doc_hash:
+    saved = [
+        (row["question"], Answer(**{**row["answer"], "sources": [Source(**s) for s in row["answer"]["sources"]]}))
+        for row in accounts.exchanges(user, doc_hash)
+    ]
+    st.session_state.chat = (doc_hash, saved)
+exchanges = st.session_state.chat[1]
 
 agentic = st.toggle("Mode agent (LangChain choisit les outils)", value=True)
 
-for question, answer in st.session_state.exchanges:
+for question, answer in exchanges:
     with st.chat_message("user"):
         st.text(question)
     with st.chat_message("assistant"):
@@ -91,7 +102,7 @@ if question and question.strip():
     question = question.strip()
     history = [
         message
-        for asked, answer in st.session_state.exchanges
+        for asked, answer in exchanges
         for message in (("user", asked), ("assistant", answer.text))
     ]
     try:
@@ -101,7 +112,8 @@ if question and question.strip():
                 if agentic
                 else answer_question(question, doc_hash)
             )
-        st.session_state.exchanges.append((question, answer))
+        exchanges.append((question, answer))
+        accounts.save_exchange(user, doc_hash, filename, question, asdict(answer))
         st.rerun()
     except SQLAlchemyError:
         st.error("PostgreSQL est injoignable. Lancez `docker compose up -d --wait`.")

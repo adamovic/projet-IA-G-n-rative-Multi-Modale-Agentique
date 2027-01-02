@@ -16,11 +16,12 @@ MaintiDoc répond aux questions d'un technicien à partir d'un document PDF : te
 6. [Agent](#étape-6--agent)
 7. [Résultat final](#résultat-final)
 8. [Maintenance : LangGraph, MCP et approbation](#maintenance--langgraph-mcp-et-approbation)
-9. [API et bot Telegram](#api-et-bot-telegram)
-10. [Avancement selon la feuille de route](#avancement-selon-la-feuille-de-route)
-11. [Problèmes rencontrés et solutions](#problèmes-rencontrés-et-solutions)
-12. [Démarrage local](#démarrage-local)
-13. [Limites et améliorations futures](#limites-et-améliorations-futures)
+9. [Connexion et comptes](#connexion-et-comptes)
+10. [API et bot Telegram](#api-et-bot-telegram)
+11. [Avancement selon la feuille de route](#avancement-selon-la-feuille-de-route)
+12. [Problèmes rencontrés et solutions](#problèmes-rencontrés-et-solutions)
+13. [Démarrage local](#démarrage-local)
+14. [Limites et améliorations futures](#limites-et-améliorations-futures)
 
 ## Architecture
 
@@ -166,7 +167,7 @@ Les réponses ont pris de 20 à 50 secondes, et environ 7 secondes pour un refus
 
 ### Tests automatisés
 
-Les 32 tests passent : 10 pour le RAG et 22 pour la maintenance, l'API et le bot. Le modèle de langage, CLIP et Telegram y sont simulés ; le serveur MCP est lancé pour de vrai. Les vraies réponses du modèle sont celles du tableau ci-dessus.
+Les 42 tests passent : 10 pour le RAG et 32 pour la maintenance, les comptes, l'API et le bot. Le modèle de langage, CLIP et Telegram y sont simulés ; le serveur MCP est lancé pour de vrai. Les vraies réponses du modèle sont celles du tableau ci-dessus.
 
 ## Maintenance : LangGraph, MCP et approbation
 
@@ -212,13 +213,39 @@ flowchart LR
 | Accès à un équipement interdit | Les droits sont vérifiés par le serveur, pas par l'interface | Oui |
 | Approbation par une autre personne | Seul l'auteur du brouillon peut décider | Oui |
 | Instruction cachée dans un PDF | Seul le message de l'utilisateur choisit l'action, jamais un document | Oui |
+| Page ouverte sans connexion | Chaque page exige un compte | Oui |
+| Essais répétés de mots de passe | Blocage après cinq échecs | Oui |
+| Conversation lue par un autre compte | Les requêtes filtrent sur l'utilisateur connecté | Oui |
 | Ancienne approbation réutilisée | Le jeton expire après 10 minutes | Oui |
 
 Le choix de l'action repose sur des règles simples, pas sur le LLM. C'est moins souple, mais prévisible pour une action qui écrit des données. Le LLM garde le choix de l'outil de recherche documentaire.
 
+## Connexion et comptes
+
+Chaque page demande un identifiant et un mot de passe. L'utilisateur connecté détermine l'historique visible, les droits, l'auteur des tickets et les conversations.
+
+![Création du premier compte](docs/captures/connexion-premier-compte.jpg)
+
+*Figure 11. Au premier lancement, l'application demande de créer le compte responsable.*
+
+| Rôle | Droits |
+|---|---|
+| Responsable | Gère les comptes, accède à tous les équipements et crée des tickets |
+| Technicien | Consulte ses équipements autorisés et crée des tickets |
+| Lecteur | Consulte ses équipements autorisés |
+
+![Historique avec l'auteur du ticket](docs/captures/connexion-historique.jpg)
+
+*Figure 12. L'historique indique qui a créé chaque ticket. Comptes et données d'essai.*
+
+- **Mots de passe.** Ils sont hachés avec scrypt et un sel par compte. Cinq échecs bloquent l'identifiant pendant cinq minutes. Changer un mot de passe ferme les sessions ouvertes.
+- **Conversations.** Chaque utilisateur retrouve ses questions du document ouvert, et la page **Mes questions** les liste pour tous ses documents. Il peut les effacer.
+- **Stockage.** Comptes et conversations sont dans `data/maintenance.db`, ignoré par Git et non chiffré : une personne qui a accès à ce fichier peut lire les conversations.
+- **Limites.** Recharger la page du navigateur demande de se reconnecter. Un mot de passe de responsable perdu ne peut pas être récupéré depuis l'interface.
+
 ## API et bot Telegram
 
-L'API FastAPI (`api/main.py`) identifie chaque utilisateur par une clé et limite chacun à 20 demandes par minute. Le bot (`bot/telegram_bot.py`) passe toujours par l'API.
+L'API FastAPI (`api/main.py`) identifie chaque utilisateur par une clé, liée à un compte MaintiDoc existant, et limite chacun à 20 demandes par minute. Le bot (`bot/telegram_bot.py`) passe toujours par l'API.
 
 | Commande | Fonction |
 |---|---|
@@ -278,6 +305,8 @@ docker compose up -d --wait
 Si l'environnement a été créé avec `uv`, sans `pip`, installer les dépendances avec `uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt`.
 
 Le premier chargement d'un PDF l'indexe (environ deux minutes pour l'article d'exemple sur processeur) et télécharge CLIP si besoin. Les chargements suivants réutilisent l'index.
+
+Au premier lancement, créer le compte responsable, puis les autres comptes dans la page **Comptes**. L'interface n'est joignable que depuis ce poste (`.streamlit/config.toml`).
 
 La page **Maintenance** s'ouvre depuis le menu de gauche. Elle fonctionne sans Docker ni Ollama.
 

@@ -18,13 +18,14 @@ from agents.maintenance_graph import decide, detect_intent, run
 from api import main as api
 from bot import telegram_bot as bot
 from config import BASE_DIR
-from maintenance import store
+from maintenance import accounts, store
 from maintenance.approval import InvalidApproval, issue_token, verify_token
 from mcp_server.client import ToolRefused, call_tool, list_tools
 from rag.pipeline import Answer
 from retrieval.search import Source
 from vision.photo import analyze_photo
 
+PASSWORD = "mot-de-passe-de-test"
 TICKET = ("PMP-101", "Fuite", "Fuite au joint")
 
 
@@ -44,6 +45,10 @@ class MaintenanceCase(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         api._calls.clear()
+        accounts.create_first("chef", PASSWORD)
+        accounts.create("chef", "adam", PASSWORD, "technicien", ["pompe", "convoyeur"])
+        accounts.create("chef", "sara", PASSWORD, "technicien", ["convoyeur"])
+        accounts.create("chef", "invite", PASSWORD, "lecteur", ["pompe"])
 
     def count(self, user="adam", equipment_id="PMP-101"):
         return len(store.open_tickets(user, equipment_id))
@@ -223,9 +228,105 @@ class BotTest(MaintenanceCase):
         )
 
 
+class AccountTest(MaintenanceCase):
+    def test_password_is_hashed_and_checked(self):
+        self.assertNotIn(PASSWORD, accounts.get("adam")["password_hash"])
+        self.assertEqual(accounts.authenticate(" Adam ", PASSWORD)["username"], "adam")
+        for name, password in (("adam", "mauvais"), ("inconnu", PASSWORD), ("", "")):
+            with self.assertRaises(accounts.AccountError):
+                accounts.authenticate(name, password)
+
+    def test_five_failures_lock_the_account(self):
+        for _ in range(accounts.MAX_FAILURES):
+            with self.assertRaises(accounts.AccountError):
+                accounts.authenticate("adam", "mauvais")
+        with self.assertRaisesRegex(accounts.AccountError, "Trop d'essais"):
+            accounts.authenticate("adam", PASSWORD)
+        self.assertTrue(accounts.authenticate("sara", PASSWORD))
+
+    def test_only_a_manager_manages_accounts(self):
+        for action in (
+            lambda: accounts.create_first("intrus", PASSWORD),
+            lambda: accounts.create("adam", "intrus", PASSWORD, "responsable"),
+            lambda: accounts.update("adam", "adam", "responsable"),
+            lambda: accounts.list_all("adam"),
+            lambda: accounts.create("chef", "adam", PASSWORD, "lecteur"),
+            lambda: accounts.update("chef", "chef", "lecteur"),
+        ):
+            with self.assertRaises(accounts.AccountError):
+                action()
+        self.assertIsNone(accounts.get("intrus"))
+
+    def test_rights_change_applies_at_once(self):
+        accounts.update("chef", "adam", "lecteur", ["convoyeur"])
+        with self.assertRaises(ToolRefused):
+            call_tool("adam", "get_equipment_history", equipment_id="PMP-101")
+        self.assertEqual(len(call_tool("chef", "get_equipment_history", equipment_id="PMP-101")), 3)
+
+    def test_history_names_the_author(self):
+        store.create_ticket("adam", *TICKET, issue_token("b1", "adam", *TICKET))
+        rows = call_tool("invite", "get_equipment_history", equipment_id="PMP-101")
+        self.assertEqual((rows[0]["user"], rows[0]["event"]), ("adam", "Ticket n° 2 créé par adam : Fuite"))
+        draft = run("adam", "Créer un ticket pour PMP-101 : Bruit")["draft"]
+        self.assertIn("Dernière intervention : 2026-12-18", draft["description"])
+
+    def test_each_user_sees_only_their_questions(self):
+        for user in ("adam", "sara"):
+            accounts.save_exchange(user, "hash", "a.pdf", f"Question de {user}", {"text": "ok", "sources": []})
+        self.assertEqual([r["question"] for r in accounts.exchanges("adam")], ["Question de adam"])
+        accounts.delete_exchanges("adam")
+        self.assertEqual((len(accounts.exchanges("adam")), len(accounts.exchanges("sara", "hash"))), (0, 1))
+
+
+def button(page, label):
+    return next(b for b in page.button if b.label == label)
+
+
 class PageTest(MaintenanceCase):
+    def open(self, path, user=None):
+        page = AppTest.from_file(str(BASE_DIR / "ui" / path), default_timeout=60).run()
+        if user:
+            page.text_input[0].input(user)
+            page.text_input[1].input(PASSWORD)
+            button(page, "Se connecter").click().run()
+        self.assertFalse(page.exception)
+        return page
+
+    def test_every_page_requires_login(self):
+        for path in ("app.py", *(f"pages/{p.name}" for p in (BASE_DIR / "ui/pages").glob("*.py"))):
+            page = self.open(path)
+            self.assertEqual([b.label for b in page.button], ["Se connecter"], path)
+
+    def test_logout_and_password_change_close_the_session(self):
+        page = self.open("pages/1_Maintenance.py", "adam")
+        button(page, "Se déconnecter").click().run()
+        self.assertEqual([b.label for b in page.button], ["Se connecter"])
+        page = self.open("pages/1_Maintenance.py", "adam")
+        accounts.update("chef", "adam", "technicien", ["pompe"], "nouveau-mot-de-passe")
+        page.run()
+        self.assertEqual([b.label for b in page.button], ["Se connecter"])
+
+    def test_only_the_manager_sees_account_management(self):
+        self.assertEqual(len(self.open("pages/3_Comptes.py", "adam").selectbox), 0)
+        page = self.open("pages/3_Comptes.py", "chef")
+        page.text_input[3].input("Karim")
+        page.text_input[4].input(PASSWORD)
+        button(page, "Ajouter").click().run()
+        self.assertFalse(page.exception)
+        self.assertEqual(accounts.get("karim")["role"], "technicien")
+
+    @patch("ingestion.indexer.index_pdf", return_value="hash")
+    def test_questions_come_back_after_login(self, index):
+        answer = Answer("6 [p. 3].", [Source("text", 3, "N = 6", 0.9)], ["x"])
+        with patch("agents.document_agent.ask_agent", return_value=answer):
+            self.open("app.py", "adam").chat_input[0].set_value("Combien de couches ?").run()
+        self.assertIn("6 [p. 3].", [t.value for t in self.open("app.py", "adam").text])
+        self.assertNotIn("6 [p. 3].", [t.value for t in self.open("app.py", "sara").text])
+        self.assertEqual(self.open("pages/2_Mes_questions.py", "adam").expander[0].label, "Combien de couches ?")
+        self.assertEqual(len(self.open("pages/2_Mes_questions.py", "sara").expander), 0)
+
     def test_draft_then_approval(self):
-        page = AppTest.from_file(str(BASE_DIR / "ui/pages/1_Maintenance.py"), default_timeout=60).run()
+        page = self.open("pages/1_Maintenance.py", "adam")
         page.text_area[0].input("Fuite au joint")
         next(b for b in page.button if b.label == "Préparer un ticket").click().run()
         self.assertEqual(self.count(), 0)
